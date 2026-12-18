@@ -47,7 +47,7 @@ says nothing. A stub declares `status: stub` and the theme is given the matching
 stub = "Planned document, not yet authored"
 ```
 
-From that front matter, the tool rewrites three kinds of generated block, leaving the hand-written prose around
+From that front matter, the tool rewrites generated blocks, leaving the hand-written prose around
 them untouched:
 
 - `documents` in each class index (`docs/<class>/README.md`): a table of authored documents, then a table of
@@ -55,6 +55,23 @@ them untouched:
 - `topics` in `docs/topics.md`: every topic with the documents that declare it, across classes.
 - `topics` in each document: its own topic line, linking into the topics page. This block is inserted below the
   level-one heading when it is absent, so a new document needs no boilerplate.
+
+To group tutorials and how-tos by task, add `docs/audiences.md` with a declaration for each group
+and an `audiences` block. Use lowercase kebab-case identifiers and headings with letters A to Z,
+digits and single spaces. For example,
+
+```markdown
+<!-- audience users: Generate images -->
+<!-- audience developers: Build an app -->
+
+<!-- BEGIN GENERATED: audiences (gen_doc_index.py) -->
+<!-- END GENERATED: audiences -->
+```
+
+Set one identifier in each tutorial and how-to, for example `audience: users`. Each group needs
+at least one page. Declaration order determines group order in both class indexes and the combined
+guide index. Within each group, tutorials precede how-tos and each class sorts by `order` and title.
+Omit the page and the fields to keep the standard class tables.
 
 A block is delimited by `<!-- BEGIN GENERATED: name (gen_doc_index.py) -->` and `<!-- END GENERATED: name -->`.
 A documentation class is any directory under the docs root holding a `README.md`, minus `--exclude` names

@@ -64,6 +64,7 @@ class Document:
     status: str
     topics: list[str]
     order: int
+    audience: str | None = None
 
     @property
     def class_name(self) -> str:
@@ -185,6 +186,7 @@ def read_document(path: Path, root: Path) -> Document:
         status=status,
         topics=sorted(topics),
         order=int(raw_order),
+        audience=fields.get("audience"),
     )
 
 
@@ -220,7 +222,7 @@ def sort_key(document: Document) -> tuple[int, str]:
     return (document.order, document.title)
 
 
-def render_class_table(documents: list[Document]) -> str:
+def render_class_table(documents: list[Document], *, planned_level: int = 3) -> str:
     """Render the document table for one class, authored documents ahead of stubs."""
     authored = sorted((doc for doc in documents if doc.status == "authored"), key=sort_key)
     planned = sorted((doc for doc in documents if doc.status == "stub"), key=sort_key)
@@ -233,7 +235,7 @@ def render_class_table(documents: list[Document]) -> str:
         if authored:
             lines.append("")
         lines += [
-            "### Planned",
+            f"{'#' * planned_level} Planned",
             "",
             "Not yet documented in full. Each page describes its subsystem briefly and names",
             "the code that holds the behavior.",
@@ -245,6 +247,61 @@ def render_class_table(documents: list[Document]) -> str:
     if not lines:
         lines.append("No documents yet.")
     return "\n".join(lines) + "\n"
+
+
+GUIDE_CLASSES = ("tutorial", "how-to")
+
+
+def read_audiences(path: Path, documents: list[Document]) -> dict[str, str]:
+    """Validate the optional audience index and return its groups in page order."""
+    groups: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("<!-- audience "):
+                continue
+            match = re.fullmatch(r"<!-- audience ([a-z0-9-]+): ([A-Za-z0-9]+(?: [A-Za-z0-9]+)*) -->", line)
+            if not match or not TOPIC_PATTERN.fullmatch(match[1]):
+                raise DocError(f"{path}: invalid audience declaration {line!r}")
+            key, title = match.groups()
+            if key in groups or title.lower() in {label.lower() for label in groups.values()}:
+                raise DocError(f"{path}: duplicate audience identifier or heading in {line!r}")
+            groups[key] = title
+        if not groups:
+            raise DocError(f"{path}: expected audience declarations")
+    unused = set(groups)
+    for doc in documents:
+        if doc.class_name in GUIDE_CLASSES and groups:
+            if doc.audience not in groups:
+                raise DocError(f"{doc.relative}: missing or unknown audience {doc.audience!r}")
+            unused.discard(doc.audience)
+        elif doc.audience is not None:
+            raise DocError(f"{doc.relative}: audience requires a tutorial or how-to and {path}")
+    if unused:
+        raise DocError(f"{path}: unused audiences: {', '.join(sorted(unused))}")
+    return groups
+
+
+def render_guides(documents: list[Document], groups: dict[str, str], *, overview: bool) -> str:
+    """Group class tables or cross-class links under the same task headings."""
+    sections: list[str] = []
+    if overview:
+        sections.append("\n".join(f"- [{title}](#{title.lower().replace(' ', '-')})" for title in groups.values()))
+    for key, title in groups.items():
+        guides = [doc for doc in documents if doc.audience == key]
+        if not guides:
+            continue
+        if overview:
+            sections.append(f"## {title}")
+            links: list[str] = []
+            for name in GUIDE_CLASSES:
+                for doc in sorted((guide for guide in guides if guide.class_name == name), key=sort_key):
+                    suffix = " (planned)" if doc.status == STUB else ""
+                    links.append(f"- {name.capitalize()}: [{doc.title}]({doc.relative}){suffix}")
+            sections.append("\n".join(links))
+        else:
+            sections.append(f"### {title}")
+            sections.append(render_class_table(guides, planned_level=4).rstrip())
+    return "\n\n".join(sections) + "\n"
 
 
 def render_topics(documents: list[Document], class_titles: dict[str, str]) -> str:
@@ -414,8 +471,17 @@ def main(argv: list[str] | None = None) -> int:
 
     pending: list[tuple[Path, str]] = []
     try:
+        audience_path = root / "audiences.md"
+        groups = read_audiences(audience_path, documents)
+        if groups:
+            overview = render_guides(documents, groups, overview=True)
+            pending.append((audience_path, splice(audience_path, "audiences", overview)))
         for class_name, index_path in sorted(indexes.items()):
-            body = render_class_table([doc for doc in documents if doc.class_name == class_name])
+            members = [doc for doc in documents if doc.class_name == class_name]
+            if groups and class_name in GUIDE_CLASSES and members:
+                body = render_guides(members, groups, overview=False)
+            else:
+                body = render_class_table(members)
             pending.append((index_path, splice(index_path, "documents", body)))
         pending.append((topics_path, splice(topics_path, "topics", render_topics(documents, class_titles))))
         for document in documents:

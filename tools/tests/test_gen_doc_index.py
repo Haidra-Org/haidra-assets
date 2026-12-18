@@ -354,3 +354,46 @@ def test_individually_listed_generated_record_fails(tree: Path) -> None:
     (decisions / "0001-a-decision.md").write_text("# A decision\n", encoding="utf-8", newline="\n")
     nav = write_nav(tree, *FULL_NAV, "decisions/0001-a-decision.md")
     assert run(tree, "--nav", str(nav)) == 1
+
+
+AUDIENCES = """# Guides
+
+<!-- audience users: Use widgets -->
+<!-- BEGIN GENERATED: audiences (gen_doc_index.py) -->
+<!-- END GENERATED: audiences -->
+"""
+
+
+def test_audience_indexes_and_drift(tree: Path) -> None:
+    """Keep groups in declaration order and tutorials ahead of procedures."""
+    page = tree / "audiences.md"
+    page.write_text(AUDIENCES.replace("<!-- BEGIN", "<!-- audience devs: Build apps -->\n<!-- BEGIN"))
+    tutorial = tree / "tutorial"
+    tutorial.mkdir()
+    (tutorial / "README.md").write_text(CLASS_INDEX.format(title="Tutorial"))
+    first = write_doc(tutorial, "first", title="First widget")
+    build = write_doc(tree / "how-to", "build", title="Build a widget")
+    for path, group in [(first, "users"), (tree / "how-to/replace_a_widget.md", "users"), (build, "devs")]:
+        path.write_text(path.read_text().replace("topics:", f"audience: {group}\ntopics:"))
+    assert run(tree) == 0
+    assert run(tree, "--check") == 0
+    listing = page.read_text()
+    assert "[Use widgets](#use-widgets)" in listing
+    assert listing.index("First widget") < listing.index("Replace a widget") < listing.index("Build a widget")
+    index = tree / "how-to/README.md"
+    assert index.read_text().index("### Use widgets") < index.read_text().index("### Build apps")
+    page.write_text(AUDIENCES.replace("<!-- BEGIN", "<!-- audience devs: Build apps -->\n<!-- BEGIN"))
+    assert run(tree, "--check") == 1
+
+
+@pytest.mark.parametrize("group", [None, "unknown", "users"])
+def test_invalid_audiences(tree: Path, group: str | None, capsys: pytest.CaptureFixture[str]) -> None:
+    """Reject missing and unknown assignments and unused groups before writing."""
+    page = tree / "audiences.md"
+    page.write_text(AUDIENCES + "<!-- audience extra: Extra -->\n")
+    path = tree / "how-to/replace_a_widget.md"
+    if group:
+        path.write_text(path.read_text().replace("topics:", f"audience: {group}\ntopics:"))
+    assert run(tree) == 1
+    expected = "unused audiences" if group == "users" else "missing or unknown audience"
+    assert expected in capsys.readouterr().err
